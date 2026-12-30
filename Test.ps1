@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Game = ([IO.Path]::Combine([Environment]::GetFolderPath("ProgramFilesX86"), "Steam\steamapps\common\Mount & Blade II Bannerlord")),
+    [string]$Game = 'E:\software\steam\steamapps\common\Mount & Blade II Bannerlord',
     [string]$Module = (Join-Path $PSScriptRoot 'Modules\YiGuBattleSize')
 )
 $ErrorActionPreference = 'Stop'
@@ -34,7 +34,7 @@ $out=Join-Path $PSScriptRoot '.checks\size'
 $exe=Join-Path $out 'SizeChecks.exe'
 $options=@('/nologo','/codepage:65001','/utf8output','/platform:x64','/target:exe','/main:Entry',"/out:$exe")
 $options+=@($references|ForEach-Object {"/reference:$_"})
-& $compiler @options "$PSScriptRoot\tests\SettingsChecks.cs" "$PSScriptRoot\tests\GuardChecks.cs" "$PSScriptRoot\tests\SizeChecks.cs"
+& $compiler @options "$PSScriptRoot\tests\SettingsChecks.cs" "$PSScriptRoot\tests\GuardChecks.cs" "$PSScriptRoot\tests\SizeChecks.cs" "$PSScriptRoot\tests\CheckLive.cs" "$PSScriptRoot\tests\PoolChecks.cs"
 if($LASTEXITCODE -ne 0){throw 'Test compilation failed'}
 Push-Location -LiteralPath $out
 try{

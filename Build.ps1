@@ -1,4 +1,4 @@
-param([string]$Game=([IO.Path]::Combine([Environment]::GetFolderPath("ProgramFilesX86"), "Steam\steamapps\common\Mount & Blade II Bannerlord")),[switch]$Test)
+param([string]$Game='E:\software\steam\steamapps\common\Mount & Blade II Bannerlord',[switch]$Test)
 $ErrorActionPreference='Stop'
 $client='bin\Win64_Shipping_Client'
 $mods=Join-Path $Game 'Modules'

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Game = ([IO.Path]::Combine([Environment]::GetFolderPath("ProgramFilesX86"), "Steam\steamapps\common\Mount & Blade II Bannerlord")),
+    [string]$Game = 'E:\software\steam\steamapps\common\Mount & Blade II Bannerlord',
     [string]$Module = (Join-Path $PSScriptRoot 'Modules\YiGuBattleSize')
 )
 $ErrorActionPreference = 'Stop'

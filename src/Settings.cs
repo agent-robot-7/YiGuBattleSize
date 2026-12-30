@@ -15,7 +15,7 @@ namespace YiGuBattleSize
         public override string FormatType { get { return "json"; } }
 
         private const string Group = "同场人数上限";
-        private const string Hint = "人数为双方合计。战马也会占用战场名额，实际到场的士兵可能更少。" +
+        private const string Hint = "目标人数为双方合计，默认 3000。2.0.1 实验版扩容成功后提供 10200 个位置，预留 32 个。大规模攻守城有卡顿和站位异常风险。战马也会占用战场名额，实际到场的士兵可能更少。" +
             "保存后从下一场战斗生效。突围战和海战沿用游戏原设置。";
         private int fieldSize = Preferences.DefaultSize;
         private int siegeSize = Preferences.DefaultSize;
@@ -50,8 +50,8 @@ namespace YiGuBattleSize
     internal static class Preferences
     {
         internal const int Minimum = 200;
-        internal const int Maximum = 2000;
-        internal const int DefaultSize = Maximum;
+        internal const int Maximum = 10000;
+        internal const int DefaultSize = 3000;
 
         internal static int FieldSize { get { return Read(false); } }
         internal static int SiegeSize { get { return Read(true); } }

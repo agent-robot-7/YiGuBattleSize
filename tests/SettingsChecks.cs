@@ -44,11 +44,11 @@ internal static class SettingsChecks
         };
         try
         {
-            Require(Read("FieldSize") == 2000 && Read("SiegeSize") == 2000, "defaults before initialization");
+            Require(Read("FieldSize") == 3000 && Read("SiegeSize") == 3000, "defaults before initialization");
             if (offline)
             {
                 Require(!AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "MCMv5"), "MCM absent");
-                Console.WriteLine("PASS: defaults 2000/2000 with no MCM assembly.");
+                Console.WriteLine("PASS: defaults 3000/3000 with no MCM assembly.");
             }
             else CheckMenu();
             return 0;
@@ -93,21 +93,21 @@ internal static class SettingsChecks
         var settings = provider.Current = new BattleSizeSettings();
         Require(settings.Id == "YiGuBattleSize" && settings.FolderName == settings.Id &&
             settings.DisplayName == "衣谷 · 战场人数", "global menu identity");
-        Require(settings.FieldSize == 2000 && settings.SiegeSize == 2000, "initial values");
+        Require(settings.FieldSize == 3000 && settings.SiegeSize == 3000, "initial values");
         var rows = settings.GetAllSettingPropertyDefinitions().OrderBy(x => x.Order).ToArray();
         Require(rows.Length == 2 && rows[0].Id == "FieldSize" && rows[1].Id == "SiegeSize", "two sliders");
         foreach (var row in rows)
         {
-            Require(row.SettingType == SettingType.Int && row.MinValue == 200 && row.MaxValue == 2000,
+            Require(row.SettingType == SettingType.Int && row.MinValue == 200 && row.MaxValue == 10000,
                 "integer limits");
-            Require(!row.RequireRestart && row.HintText.Contains("双方合计") && row.HintText.Contains("战马")
+            Require(!row.RequireRestart && row.HintText.Contains("默认 3000") && row.HintText.Contains("双方合计") && row.HintText.Contains("战马")
                 && row.HintText.Contains("下一场") && row.HintText.Contains("突围") && row.HintText.Contains("海战"),
                 "Chinese hint");
         }
         var changes = new List<string>();
         settings.PropertyChanged += (s, e) => changes.Add(e.PropertyName);
         rows[0].PropertyReference.Value = 1234;
-        Require(Read("FieldSize") == 1234 && Read("SiegeSize") == 2000, "field only");
+        Require(Read("FieldSize") == 1234 && Read("SiegeSize") == 3000, "field only");
         rows[1].PropertyReference.Value = 762;
         Require(Read("FieldSize") == 1234 && Read("SiegeSize") == 762, "siege only");
         Require(changes.SequenceEqual(new[] { "FieldSize", "SiegeSize" }), "notifications");
@@ -118,10 +118,18 @@ internal static class SettingsChecks
         Require(Read("FieldSize") == 1234 && Read("SiegeSize") == 762, "MCM JSON round trip");
         provider.Current.FieldSize = Int32.MinValue;
         provider.Current.SiegeSize = Int32.MaxValue;
-        Require(Read("FieldSize") == 200 && Read("SiegeSize") == 2000, "lower and upper bounds");
+        Require(Read("FieldSize") == 200 && Read("SiegeSize") == 10000, "lower and upper bounds");
         provider.Current.FieldSize = 2001;
         provider.Current.SiegeSize = 199;
-        Require(Read("FieldSize") == 2000 && Read("SiegeSize") == 200, "independent bounds");
-        Console.WriteLine("PASS: MCM discovery, Chinese hints, independent 200-2000 sliders, notifications and in-memory MCM JSON round trip.");
+        Require(Read("FieldSize") == 2001 && Read("SiegeSize") == 200, "independent bounds");
+        var checkFile = Environment.GetEnvironmentVariable("YIGU_BATTLESIZE_CHECK_DEFAULT_CONFIG");
+        if (!String.IsNullOrEmpty(checkFile))
+        {
+            var seed = new BattleSizeSettings { FieldSize = 200, SiegeSize = 201 };
+            provider.Current = (BattleSizeSettings)format.LoadFromJson(seed, System.IO.File.ReadAllText(checkFile));
+            Require(Read("FieldSize") == 3000 && Read("SiegeSize") == 3000, "loaded settings");
+            Console.WriteLine("PASS: MCM loaded 3000/3000 from configuration file.");
+        }
+        Console.WriteLine("PASS: MCM discovery, Chinese hints, independent 200-10000 sliders, notifications and in-memory MCM JSON round trip.");
     }
 }

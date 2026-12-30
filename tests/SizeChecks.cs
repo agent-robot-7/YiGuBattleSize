@@ -91,6 +91,8 @@ internal static class Checks
         internal Supply[] supplies;
         internal Mission mission;
         internal int d,a;
+        internal int mounts;
+        readonly int simulatedCapacity;
         static MapEventSide Force(int count)
         {
             var side=Bare<MapEventSide>();
@@ -103,14 +105,15 @@ internal static class Checks
             Put(side,"_battleParties",new TaleWorlds.Library.MBList<MapEventParty>{group});
             return side;
         }
-        internal Fixture(Mode mode,int defenders,int attackers,int dh,int ah,int used=0,float advantage=1f,bool free=false)
+        internal Fixture(Mode mode,int defenders,int attackers,int dh,int ah,int used=0,float advantage=1f,bool free=false,int capacity=2040)
         {
+            simulatedCapacity=capacity;
             d=defenders;a=attackers;
             mission=Bare<Mission>();
             Put(mission,"<MissionTeamAIType>k__BackingField",mode);
             Put(mission,"<Teams>k__BackingField",Create(typeof(Mission.TeamCollection),mission));
             Put(mission,"_initialAgentCountPerSide",new int[2]);
-            Put(mission,"_allAgents",Create(F(typeof(Mission),"_allAgents").FieldType,2040));
+            Put(mission,"_allAgents",Create(F(typeof(Mission),"_allAgents").FieldType,simulatedCapacity));
             for(int i=0;i<used;i++)mission.AllAgents.Add(null);
             logic=Bare<Logic>();
             Put(logic,"<Mission>k__BackingField",mission);
@@ -157,7 +160,8 @@ internal static class Checks
             }
             Assert(first+ds.RemainingSpawnNumber==d&&second+ats.RemainingSpawnNumber==a,"no lost headcount "+name);
             Assert(first>0&&second>0&&seats<=logic.BattleSize,"side participation "+name);
-            Assert(seats+horses+logic.NumberOfAgents<=2040-Plan.Reserve,"capacity "+name);
+            mounts=horses;
+            Assert(seats+horses+logic.NumberOfAgents<=simulatedCapacity-Plan.Reserve,"capacity "+name);
             if(verbose)Console.WriteLine("PASS: {0}: {1}+{2} = {3} soldiers, {4} mounts, {5} other agents, {6} remaining troops",name,first,second,seats,horses,logic.NumberOfAgents,d+a-seats);
             Call(logic,"CheckDeployment");
             Assert(supplies[0].allocated==first&&supplies[1].allocated==second,"idempotent "+name);
@@ -166,6 +170,12 @@ internal static class Checks
     }
     static void Cases()
     {
+        Console.WriteLine("BEGIN STOCK REGRESSION: unless specified, simulated game capacity is 2040 here.");
+        Assert(Preferences.FieldSize==3000&&Preferences.SiegeSize==3000,"3000 defaults");
+        Assert(new Fixture(Mode.FieldBattle,2200,2200,0,0).Deployment("default field 3000")==2007,"default infantry allocation");
+        Assert(new Fixture(Mode.Siege,2200,2200,0,0).Deployment("default siege 3000")==2008,"default siege allocation");
+        // Retain coverage of existing profiles explicitly set to 2000.
+        settings.FieldSize=2000;settings.SiegeSize=2000;
         var foot=new Fixture(Mode.FieldBattle,1600,1600,0,0);
         Assert(foot.logic.BattleSize==2000,"field hook not running "+foot.logic.BattleSize);
         Assert(foot.Deployment("field infantry")==2000,"2000 foot");
@@ -181,6 +191,10 @@ internal static class Checks
         var service=new Fixture(Mode.Siege,1600,1600,0,0,0,1.25f);
         service.Deployment("defender bonus");
         Assert(service.logic.DefenderActivePhase.InitialSpawnNumber==1250,"siege advantage");
+        settings.FieldSize=3000;settings.SiegeSize=10000;
+        Assert(new Fixture(Mode.FieldBattle,2200,2200,0,0).Deployment("3000 target")>2000,"field above 2000");
+        Assert(new Fixture(Mode.Siege,2200,2200,0,0).Deployment("10000 target")==2008,"siege cap");
+        Assert(new Fixture(Mode.FieldBattle,2200,2200,100,100).Deployment("3000 mounted")==1004,"horse cap");
         settings.FieldSize=1375;settings.SiegeSize=721;
         Assert(new Fixture(Mode.FieldBattle,1400,1400,10,10).Deployment("custom field")==1375,"custom field");
         Assert(new Fixture(Mode.Siege,1200,1200,100,100).Deployment("custom siege")==721,"custom siege");
@@ -199,6 +213,82 @@ internal static class Checks
             Assert(size<=settings.FieldSize,"random target");
         }
         settings.FieldSize=2000;
+    }
+    // Managed scheduler tests ONLY. In this isolated test process the game's
+    // managed capacity cache supplies an input to the scheduling algorithm.
+    // No native agent slots or actual soldiers are allocated by these tests.
+    static void SimulatedCapacityCases()
+    {
+        var cache=F(typeof(Logic),"_maxNumberOfAgentsForMissionCache");
+        var previous=cache.GetValue(null);
+        int originalField=settings.FieldSize,originalSiege=settings.SiegeSize;
+        int start=checks;
+        Console.WriteLine("BEGIN HYPOTHETICAL CAPACITY: managed reservations only. No native expansion or live agents tested.");
+        try
+        {
+            settings.SiegeSize=3499;
+            cache.SetValue(null,PoolFields.Capacity);
+            var observed=new Fixture(Mode.Siege,759,2257,0,0,used:1,capacity:PoolFields.Capacity);
+            Assert(observed.Deployment("siege live roster regression")==3016,"reported siege 3016 humans");
+            Assert(observed.logic.DefenderActivePhase.InitialSpawnNumber==759&&
+                observed.logic.AttackerActivePhase.InitialSpawnNumber==2257,"reported siege sides");
+            foreach(int target in new[]{3000,5000})
+            {
+                // Use unequal field/siege targets so crossing the two settings
+                // can never pass just because both happen to be equal.
+                settings.FieldSize=target;
+                settings.SiegeSize=target==3000?5000:3000;
+                cache.SetValue(null,PoolFields.Capacity);
+                var equal=new Fixture(Mode.FieldBattle,target/2,target/2,0,0,capacity:PoolFields.Capacity);
+                int opening=equal.Deployment("equal rosters",false);
+                Assert(opening==target && equal.logic.DefenderActivePhase.InitialSpawnNumber==target/2 &&
+                    equal.logic.AttackerActivePhase.InitialSpawnNumber==target/2,"exact field opening");
+                var equalSiege=new Fixture(Mode.Siege,settings.SiegeSize/2,settings.SiegeSize/2,100,100,capacity:PoolFields.Capacity);
+                Assert(equalSiege.Deployment("equal siege rosters",false)==settings.SiegeSize &&
+                    equalSiege.mounts==0,"exact siege opening");
+                Console.WriteLine("SIMULATED exact opening, slots={0}, field={1}+{1}, siege={2}+{2}.",PoolFields.Capacity,target/2,settings.SiegeSize/2);
+                foreach(int ratio in new[]{0,50,100})
+                {
+                    int neededHorses=target*ratio/100;
+                    int occupied=17;
+                    int slots=target+neededHorses+Plan.Reserve+occupied+8;
+                    cache.SetValue(null,slots);
+                    var field=new Fixture(Mode.FieldBattle,4000,4000,ratio,ratio,used:occupied,capacity:slots);
+                    string label="field requested="+target+" cavalry="+ratio+"%";
+                    int count=field.Deployment(label,false);
+                    Assert(count==target&&field.mounts==neededHorses,"simulated "+label);
+                    Assert(field.logic.NumberOfAgents==occupied,"simulated occupation");
+                    Assert(field.logic.DefenderActivePhase.InitialSpawnNumber==target/2,"equal split");
+                    Console.WriteLine("SIMULATED {0}: slots={1}, reserved soldiers={2}, mounts={3}, already occupied={4}",label,slots,count,field.mounts,occupied);
+                }
+                foreach(int slots in new[]{1200,2040,4096,8192,PoolFields.Capacity})
+                {
+                    cache.SetValue(null,slots);
+                    var mounted=new Fixture(Mode.FieldBattle,4000,4000,100,100,capacity:slots);
+                    int cap=slots-Plan.Reserve;
+                    int riders=mounted.Deployment("rider fallback",false);
+                    Assert(riders==Math.Min(target,cap/2)&&mounted.mounts==riders,"rider fallback");
+                    var mixed=new Fixture(Mode.FieldBattle,4000,4000,50,50,capacity:slots);
+                    int half=mixed.Deployment("mixed fallback",false);
+                    Assert(half<=target&&half+mixed.mounts<=cap,"mixed cap");
+                    Assert(half==target||cap-(half+mixed.mounts)<=1,"mixed capacity utilization");
+                    var foot=new Fixture(Mode.FieldBattle,4000,4000,0,0,capacity:slots);
+                    int n=foot.Deployment("infantry fallback",false);
+                    Assert(n<=target&&n>=Math.Min(target,cap)-1&&foot.mounts==0,"infantry fallback");
+                    var siege=new Fixture(Mode.Siege,4000,4000,100,100,capacity:slots);
+                    int siegeCount=siege.Deployment("dismounted siege",false);
+                    Assert(siegeCount==Math.Min(settings.SiegeSize,cap)&&siege.mounts==0,"independent dismounted siege");
+                    Console.WriteLine("SIMULATED slots={0}, field requested={1}: infantry={2}, half cavalry={3}+{4} mounts, all cavalry={5}+{5} mounts. Siege requested={6}, dismounted={7}.",slots,target,n,half,mixed.mounts,riders,settings.SiegeSize,siegeCount);
+                }
+            }
+        }
+        finally
+        {
+            cache.SetValue(null,previous);
+            settings.FieldSize=originalField;settings.SiegeSize=originalSiege;
+        }
+        Assert(Logic.MaxNumberOfAgentsForMission==(int)previous,"restore simulated capacity");
+        Console.WriteLine("END HYPOTHETICAL CAPACITY: {0} checks. No native expansion or live agents tested.",checks-start);
     }
     // The headless mission has no on-map formations or 3D actors.
     // Run actual queue, quota and wave logic, stubbing those two engine steps.
@@ -276,11 +366,13 @@ internal static class Checks
         // 2040 is the native capacity in 1.4.8.119303, unavailable without the game engine.
         F(typeof(Logic),"_maxNumberOfAgentsForMissionCache").SetValue(null,2040);
         GuardChecks.CheckModule(dirs,false);
+        PoolChecks.Run(dirs[1]);
+        CheckLive.Run();
         var fixture=new HarmonyLib.Harmony("ygbs.tests.language");
         fixture.Patch(typeof(TaleWorlds.Engine.Utilities).GetMethod("GetSystemLanguage",Any),prefix:new HarmonyLib.HarmonyMethod(typeof(Checks),"Language"));
         F(typeof(BannerlordConfig),"<ReinforcementWaveCount>k__BackingField").SetValue(null,3);
         fixture.UnpatchAll("ygbs.tests.language");
-        try{Cases();Waves();}
+        try{Cases();SimulatedCapacityCases();Waves();}
         finally{Integration.Remove();}
         Assert(!Integration.Intact(),"cleanup");
         Console.WriteLine("PASS: "+checks+" assertions, simulated rosters, actual managed Init/CheckDeployment. No rendered battle.");

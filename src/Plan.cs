@@ -39,7 +39,7 @@ namespace YiGuBattleSize
             if(sides==null||sides.Length!=2||sides[0]==null||sides[1]==null)throw new InvalidOperationException("Missing battle sides");
             troops=new[]{(List<IAgentOriginBase>)reserved.GetValue(sides[0]),(List<IAgentOriginBase>)reserved.GetValue(sides[1])};
             if(troops[0]==null||troops[1]==null)throw new InvalidOperationException("Missing supplier queues");
-            Budget=Math.Max(0,Math.Min(capacity,2040)-Reserve);
+            Budget=Math.Max(0,capacity-Reserve);
             Limit=Math.Min(Math.Max(Preferences.Minimum,Math.Min(Preferences.Maximum,requested)),Math.Max(0,Budget-logic.NumberOfAgents));
             int defenders=logic.DefenderActivePhase.InitialSpawnNumber;
             int attackers=logic.AttackerActivePhase.InitialSpawnNumber;

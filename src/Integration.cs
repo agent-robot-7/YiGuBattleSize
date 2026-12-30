@@ -11,7 +11,7 @@ using Logic=TaleWorlds.MountAndBlade.DefaultBattleMissionAgentSpawnLogic;
 using Side=TaleWorlds.MountAndBlade.MissionBattleSideSpawnContext;
 
 [assembly:AssemblyTitle("YiGuBattleSize")]
-[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyVersion("2.0.1.0")]
 [assembly:InternalsVisibleTo("SizeChecks")]
 
 namespace YiGuBattleSize
@@ -19,6 +19,7 @@ namespace YiGuBattleSize
     public sealed class SubModule:MBSubModuleBase
     {
         bool failed;
+        bool firstMenu=true;
         protected override void OnSubModuleLoad()
         {
             base.OnSubModuleLoad();
@@ -28,17 +29,37 @@ namespace YiGuBattleSize
         protected override void OnBeforeInitialModuleScreenSetAsRoot()
         {
             base.OnBeforeInitialModuleScreenSetAsRoot();
-            if(failed||!Integration.Intact())InformationManager.ShowInquiry(new InquiryData(
-                "战场人数未启用","未能接入完整的出兵流程，保持游戏原有设置。请核对游戏版本和其他战场人数模组。",
-                true,false,"知道了","",null,null));
+            if(!firstMenu)return;
+            firstMenu=false;
+            if(!failed)try { MissionCapacity.AtFirstMenu(); }
+            catch(Exception ex) { failed=true; Integration.Log("Expansion unavailable: "+ex); }
+            if(failed||!MissionCapacity.Ready)
+            {
+                Integration.Remove();
+                InformationManager.ShowInquiry(new InquiryData(
+                    "战场扩容未启用","未能验证战场容量。请先退出游戏，检查单机版本和其他人数模组。请勿在本次启动中载入战役。",
+                    true,false,"知道了","",null,null));
+                return;
+            }
+            Integration.Log("2.0.1 experimental, native capacity verified="+PoolFields.Capacity+
+                ", animation mappings="+BoneMapping.Entries);
+            InformationManager.DisplayMessage(new InformationMessage(
+                "战场人数 2.0.1 实验版已启用。人马共用 "+PoolFields.Capacity+" 个位置。"));
+        }
+        public override void OnMissionBehaviorInitialize(Mission mission)
+        {
+            base.OnMissionBehaviorInitialize(mission);
+            if(MissionCapacity.Ready && mission!=null && !GameNetwork.IsMultiplayerOrReplay)
+                mission.AddMissionBehavior(new LiveCount());
         }
         protected override void OnSubModuleUnloaded(){Integration.Remove();base.OnSubModuleUnloaded();}
     }
 
     internal static class Integration
     {
-        internal const string Id="yigu.battlesize.v1";
+        internal const string Id="yigu.battlesize.v2";
         static Harmony harmony;
+        static bool custom;
         static readonly List<MethodBase> targets=new List<MethodBase>();
         static readonly ConditionalWeakTable<Logic,Plan> plans=new ConditionalWeakTable<Logic,Plan>();
         internal static void Log(string msg){ Debug.Print("[YiGuBattleSize] "+msg); }
@@ -61,14 +82,19 @@ namespace YiGuBattleSize
                 Add(typeof(Logic),"CheckMinimumBatchQuotaRequirement","Batch",true);
                 Add(typeof(Side),"TryReinforcementSpawn","Reinforce",false);
                 Add(typeof(Logic),"Init","Begin",false,typeof(bool),typeof(bool),typeof(MissionSpawnSettings).MakeByRefType());
+                var customAssembly=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(
+                    a=>a.GetName().Name=="TaleWorlds.MountAndBlade.CustomBattle");
+                var group=customAssembly==null?null:customAssembly.GetType("TaleWorlds.MountAndBlade.CustomBattle.ArmyCompositionGroupVM");
+                custom=group!=null;
+                if(custom)Add(group,"set_MaxArmySize","CustomArmy",false,typeof(int));
                 if(!Intact())throw new InvalidOperationException("Incomplete spawn callbacks");
-                Log("1.0 ready: field and siege controls, 4 callbacks");
+                Log("2.0.1 ready: field and siege controls, callbacks="+targets.Count+", custom battle="+custom);
             }
             catch{Remove();throw;}
         }
         internal static bool Intact()
         {
-            return targets.Count==4 && targets.All(m=>{
+            return targets.Count==(custom?5:4) && targets.All(m=>{
                 var info=Harmony.GetPatchInfo(m);
                 return info!=null&&info.Owners.Contains(Id);
             });
@@ -76,8 +102,11 @@ namespace YiGuBattleSize
         internal static void Remove()
         {
             if(harmony!=null)harmony.UnpatchAll(Id);
-            targets.Clear();harmony=null;
+            targets.Clear();harmony=null;custom=false;
         }
+        // Only the optional custom battle roster slider. The battle still uses
+        // the same combined field/siege budget as a campaign encounter.
+        static void CustomArmy(ref int __0){if(MissionCapacity.Ready&&__0>=1000)__0=Math.Max(__0,5000);}
         // The sandbox handlers set horse policy and both phases before Init.
         // Let YiGu's service-siege modifier supply the normal defender advantage.
         static void Begin(Logic __instance,ref MissionSpawnSettings __2,
@@ -88,7 +117,7 @@ namespace YiGuBattleSize
                 var mission=__instance.Mission;
                 // Siege setup intentionally passes false/false, activating the
                 // teams later. Those flags do not identify the battle type.
-                if(mission==null||GameNetwork.IsMultiplayerOrReplay||
+                if(!MissionCapacity.Ready||mission==null||GameNetwork.IsMultiplayerOrReplay||
                     (!mission.IsFieldBattle&&!mission.IsSiegeBattle)||
                     __2.InitialTroopsSpawnMethod!=MissionSpawnSettings.InitialSpawnMethod.BattleSizeAllocating)return;
                 var d=__instance.DefenderActivePhase;var a=__instance.AttackerActivePhase;

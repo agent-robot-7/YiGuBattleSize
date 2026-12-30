@@ -13,7 +13,7 @@ internal static class GuardChecks
     const BindingFlags Static = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
     const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
     const string ModuleId = "YiGuBattleSize";
-    const string PatchId = "yigu.battlesize.v1";
+    const string PatchId = "yigu.battlesize.v2";
     const string ControlId = "offline.guardchecks.control";
     static Assembly yi, mod;
 
@@ -185,7 +185,7 @@ internal static class GuardChecks
         var path = Path.Combine(dirs[0], ModuleId + ".dll");
         mod = Assembly.LoadFrom(path);
         Require(String.Equals(Path.GetFullPath(path), mod.Location, StringComparison.OrdinalIgnoreCase), "wrong DLL path");
-        Require(mod.GetName().Name == ModuleId && mod.GetName().Version == new Version(1, 0, 0, 0), "wrong assembly identity");
+        Require(mod.GetName().Name == ModuleId && mod.GetName().Version == new Version(2, 0, 1, 0), "wrong assembly identity");
         mod.GetType(ModuleId + ".SubModule", true);
         mod.GetTypes(); // fail on unresolved MCM or other mod types
         var owner = Call("ModOwnership", "Of", mod);
@@ -194,10 +194,15 @@ internal static class GuardChecks
             !(bool)owner.GetType().GetField("Trusted").GetValue(owner), "not recognized as a community module");
         Require(!Harmony.GetAllPatchedMethods().Any(), "expected a clean test process");
         var official = OfficialSpawnHooks();
+        Type group=null;
+        if(runControl)
+            group=Assembly.LoadFrom(Path.Combine(dirs.Last(), "TaleWorlds.MountAndBlade.CustomBattle.dll"))
+                .GetType("TaleWorlds.MountAndBlade.CustomBattle.ArmyCompositionGroupVM",true);
         var install = mod.GetType(ModuleId + ".Integration", true).GetMethod("Install", Static, null, Type.EmptyTypes, null);
         install.Invoke(null, null);
         var original = Snapshot();
-        Require(original.Length == 4, "expected four hooks, found " + original.Length);
+        Require(original.Length == (group==null?4:5), "unexpected callback count " + original.Length);
+        if(group!=null)RequireHook(group.GetMethod("set_MaxArmySize",Instance),true);
         CheckExpectedHooks(Assembly.LoadFrom(Path.Combine(dirs[1], "TaleWorlds.MountAndBlade.dll")));
         foreach (var k in original) Console.WriteLine("  " + k);
         CheckCycle(false, original);
@@ -205,9 +210,32 @@ internal static class GuardChecks
         // with YiGu's own exception isolation before the session check.
         Call("ForeignCodeIsolation", "ProtectPatchMethods");
         var wrapped = (int)Call("ForeignCodeIsolation", "get_Count");
-        Require(wrapped == original.Length, "expected isolation on all four patch methods, got " + wrapped);
+        Require(wrapped == original.Length, "expected isolation on all patch methods, got " + wrapped);
         Console.WriteLine("PASS: original YiGu exception isolation registered all " + wrapped + " callbacks.");
         CheckCycle(true, original);
+        // This process has no native menu. Only simulate the post-verification
+        // state to test the managed code paths, never run a live expansion.
+        var ready=mod.GetType(ModuleId+".MissionCapacity",true).GetProperty("Ready",Static);
+        Require(!(bool)ready.GetValue(null,null),"expected disabled state on assembly load");
+        if(group!=null)
+        {
+            var vm=System.Runtime.Serialization.FormatterServices.GetUninitializedObject(group);
+            var cap=group.GetProperty("MaxArmySize",Instance);
+            var size=group.GetProperty("ArmySize",Instance);
+            cap.SetValue(vm,1000,null);
+            Require((int)cap.GetValue(vm,null)==1000,"custom roster changed before capacity verification");
+            ready.SetValue(null,true,null);
+            cap.SetValue(vm,1000,null);
+            Require((int)cap.GetValue(vm,null)==5000,"unchanged custom roster maximum");
+            foreach(int n in new[]{1500,2500,5000,5001})
+            {
+                size.SetValue(vm,n,null);
+                Require((int)size.GetValue(vm,null)==Math.Min(n,5000),"custom battle roster rejected "+n);
+            }
+            Console.WriteLine("PASS: CustomBattle VM setters 1500, 2500, 5000 and clamp 5001 after YiGu checks.");
+        }
+        else ready.SetValue(null,true,null);
+        Console.WriteLine("Managed fixture only: simulated post-verification state, no live game process.");
         if(runControl)PositiveControl(original, official.Single(t => t.Name == "InitWithSinglePhase"));
         Require(official.All(h => PatchesOf(h).Any(p => p.PatchMethod.DeclaringType.Assembly == yi)),
             "official hooks not preserved");
